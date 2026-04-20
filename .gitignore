@@ -1,0 +1,6 @@
+.env
+__pycache__/
+*.pyc
+comic_output/
+output_images/
+.vscode/
