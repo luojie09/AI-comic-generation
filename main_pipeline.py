@@ -1,6 +1,6 @@
 import json
 
-from agent_2_scriptwriter import generate_comic_script
+from writer import generate_comic_script
 from agent_3_artist import generate_comic_images
 
 

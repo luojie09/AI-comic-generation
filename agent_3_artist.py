@@ -85,46 +85,6 @@ def _extract_image_bytes(response) -> bytes:
     return b""
 
 
-def _layout_description(panel_count: int) -> str:
-    if panel_count == 1:
-        return "a single square panel"
-    if panel_count == 2:
-        return "a 1x2 horizontal strip with two clear square grids"
-    if panel_count == 3:
-        return "a 1x3 vertical strip with three clear square grids"
-    if panel_count == 4:
-        return "a 2x2 grid with four clear square grids"
-    if panel_count == 5:
-        return "a 2x3 grid with five active square grids"
-    if panel_count == 6:
-        return "a 2x3 grid with six clear square grids"
-
-    cols = 3
-    rows = (panel_count + cols - 1) // cols
-    return f"a {rows}x{cols} grid with {panel_count} active square grids"
-
-
-def _panel_position_label(order_index: int, panel_count: int) -> str:
-    if panel_count == 1:
-        return "center"
-    if panel_count == 2:
-        labels = ["left", "right"]
-        return labels[order_index - 1]
-    if panel_count == 3:
-        labels = ["top", "middle", "bottom"]
-        return labels[order_index - 1]
-    if panel_count == 4:
-        labels = ["top left", "top right", "bottom left", "bottom right"]
-        return labels[order_index - 1]
-    if panel_count == 5:
-        labels = ["top left", "top center", "top right", "bottom left", "bottom center"]
-        return labels[order_index - 1]
-    if panel_count == 6:
-        labels = ["top left", "top center", "top right", "bottom left", "bottom center", "bottom right"]
-        return labels[order_index - 1]
-    return f"position {order_index}"
-
-
 def _split_dialogue_lines(dialogue: str) -> list[tuple[str, str]]:
     if not dialogue:
         return []
@@ -177,17 +137,9 @@ def _build_mega_prompt(script_items: list[dict]) -> str:
 
     parsed_panels.sort(key=lambda x: x[0])
     panel_count = len(parsed_panels)
-    layout_desc = _layout_description(panel_count)
-
-    # 🌟【新增核心逻辑】：根据分镜数量自动决定画幅比例
-    if panel_count >= 5:
-        aspect_ratio_cue = "9:16 (tall vertical strip canvas)"
-    else:
-        aspect_ratio_cue = "2:3 (standard comic page canvas)"
 
     panel_sentences = []
-    for idx, (panel_num, prompt, dialogue) in enumerate(parsed_panels, start=1):
-        pos = _panel_position_label(idx, panel_count)
+    for panel_num, prompt, dialogue in parsed_panels:
         dialogue_lines = _split_dialogue_lines(dialogue)
         if dialogue_lines:
             line_items = []
@@ -199,28 +151,19 @@ def _build_mega_prompt(script_items: list[dict]) -> str:
 
             lines_text = " | ".join(line_items)
             panel_sentences.append(
-                f"Panel {panel_num} ({pos}): {prompt}. "
+                f"Panel {panel_num}: {prompt}. "
                 f"Dialogue rendering instruction: create {len(dialogue_lines)} separate speech bubble(s), one bubble per line, and DO NOT merge them into one bubble. "
                 "Never include speaker labels (such as 小八:, 吉伊:, Usagi:) inside bubble text; render only bubble_text. "
                 f"Lines: {lines_text}"
             )
         else:
-            panel_sentences.append(f"Panel {panel_num} ({pos}): {prompt}")
+            panel_sentences.append(f"Panel {panel_num}: {prompt}")
 
     panels_text = "\n".join(panel_sentences)
 
-    # 将比例强制写入最终的提示词头部
     return (
-        f"A single image containing a complete {panel_count}-panel comic strip.\n"
-        f"Required Canvas Aspect Ratio: {aspect_ratio_cue}\n"
-        f"Layout Arrangement: {layout_desc}.\n\n"
-        f"{panels_text}\n\n"
-        "Overall style: Chiikawa anime style, simple lines, muted watercolor colors. "
-        "Make sure to include the exact text inside speech bubbles as instructed. "
-        "When multiple dialogue lines exist in one panel, render multiple bubbles and keep each line independent. "
-        "Hard negative constraints: no watermark, no logo, no platform branding, no app name, no signature, no subtitle strip, no UI overlay, "
-        "and especially no 'bilibili' text in any corner. "
-        "Only dialogue bubble_text may appear as text in the image."
+        f"Total panels: {panel_count}\n"
+        f"{panels_text}"
     )
 
 
@@ -235,6 +178,23 @@ def _build_unique_output_path(output_dir: str) -> str:
         index += 1
 
     return candidate
+
+
+def _merge_template_with_storyboard(prompt_template: str, mega_prompt: str) -> str:
+    template = (prompt_template or "").strip()
+    if not template:
+        return mega_prompt
+
+    # Prefer injecting storyboard right after the dedicated marker in template.
+    marker_pattern = re.compile(r"(?im)^\s*#\s*Storyboard Input\s*$")
+    match = marker_pattern.search(template)
+    if match:
+        insert_at = match.end()
+        head = template[:insert_at]
+        tail = template[insert_at:]
+        return f"{head}\n{mega_prompt}{tail}"
+
+    return f"{template}\n\nStoryboard Input:\n{mega_prompt}"
 
 
 def generate_comic_images(comic_data: dict) -> None:
@@ -261,11 +221,7 @@ def generate_comic_images(comic_data: dict) -> None:
         return
 
     prompt_template = _load_image_prompt_template()
-    final_prompt = (
-        f"{prompt_template}\n\nStoryboard Input:\n{mega_prompt}"
-        if prompt_template
-        else mega_prompt
-    )
+    final_prompt = _merge_template_with_storyboard(prompt_template, mega_prompt)
 
     try:
         image_resp = client.models.generate_content(

@@ -3,9 +3,9 @@ import os
 import re
 
 from dotenv import load_dotenv
-from zhipuai import ZhipuAI
 
 PROMPT_FILE = os.path.join(os.path.dirname(__file__), "quote_to_comic_prompt.md")
+MAX_RETRIES = 3
 
 try:
     with open(PROMPT_FILE, "r", encoding="utf-8") as f:
@@ -13,17 +13,6 @@ try:
 except OSError as exc:
     print(f"Failed to load prompt file {PROMPT_FILE}: {exc}")
     system_prompt = ""
-
-
-def get_glm_response(client: ZhipuAI, quote: str):
-    return client.chat.completions.create(
-        model="glm-4.7",
-        response_format={"type": "json_object"},
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": quote},
-        ],
-    )
 
 
 def get_gemini_response(quote: str):
@@ -49,7 +38,6 @@ def get_gemini_response(quote: str):
 
     gemini_input = (
         f"{system_prompt}\n\n"
-        "请基于以上规则处理下面这句名言，并只输出一个合法 JSON 对象：\n"
         f"{quote}"
     )
 
@@ -119,41 +107,23 @@ def _parse_model_json(content: str):
 
 def generate_comic_script(quote: str):
     load_dotenv()
-    provider = os.getenv("SCRIPTWRITER_PROVIDER", "zhipu").strip().lower()
 
     if not system_prompt.strip():
         print("Error: Prompt file is empty or failed to load.")
         return None
 
-    client = None
-    if provider == "zhipu":
-        api_key = os.getenv("ZHIPU_API_KEY")
-        if not api_key:
-            print("Error: Missing ZHIPU_API_KEY in .env")
-            return None
-        client = ZhipuAI(api_key=api_key)
-    elif provider != "gemini":
-        print(f"Error: Unsupported SCRIPTWRITER_PROVIDER='{provider}'. Use 'zhipu' or 'gemini'.")
-        return None
-
-    max_retries = 3
-
-    for attempt in range(1, max_retries + 1):
+    for attempt in range(1, MAX_RETRIES + 1):
         try:
-            if provider == "gemini":
-                content = get_gemini_response(quote)
-                if not content:
-                    return None
-            else:
-                response = get_glm_response(client, quote)
-                content = response.choices[0].message.content
+            content = get_gemini_response(quote)
+            if not content:
+                return None
 
             comic_json = _parse_model_json(content)
             print(json.dumps(comic_json, indent=2, ensure_ascii=False))
             return comic_json
         except json.JSONDecodeError:
             print("❌ JSON 解析失败，AI 返回的内容不是合法的 JSON。")
-            if attempt < max_retries:
+            if attempt < MAX_RETRIES:
                 print("JSON解析失败，正在重试...")
                 continue
             print("JSON parsing failed after maximum retries.")
@@ -161,15 +131,27 @@ def generate_comic_script(quote: str):
             print(content)
             return None
         except Exception as exc:
-            if attempt < max_retries:
-                print(f"Model request failed (attempt {attempt}/{max_retries})，正在重试... Error: {exc}")
+            if attempt < MAX_RETRIES:
+                print(f"Model request failed (attempt {attempt}/{MAX_RETRIES})，正在重试... Error: {exc}")
                 continue
             print(f"Model request failed after maximum retries: {exc}")
             return None
 
-    return None
+
+def _prompt_topic() -> str:
+    print("✨ 请输入你的漫画主题或一句话描述。")
+    try:
+        quote = input("📝 请输入内容: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        quote = ""
+
+    if not quote:
+        print("⚠️ 未检测到输入内容，使用默认主题：关于森林探险的主题")
+        quote = "关于森林探险的主题"
+
+    return quote
 
 
 if __name__ == "__main__":
-    sample_quote = "关于森林探险的主题"
-    generate_comic_script(sample_quote)
+    user_quote = _prompt_topic()
+    generate_comic_script(user_quote)
